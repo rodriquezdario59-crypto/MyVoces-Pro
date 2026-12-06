@@ -63,3 +63,23 @@ Convertir MyVoces-Pro en una aplicación Android de lectura neuronal similar en 
 - No publicar claves API en GitHub.
 - No afirmar que una cuota gratuita es ilimitada o permanente.
 - No declarar una función terminada hasta probarla en el dispositivo.
+
+
+## Integración multiproveedor — rama feature/multi-provider-tts
+
+Implementación añadida para validación:
+
+- Gemini TTS: conserva el cliente existente y su catálogo de voces.
+- Azure Speech F0: cliente REST regional, voces neuronales españolas y salida WAV PCM.
+- TaskAGI HyperVoice V5: cliente REST Bearer, descarga de audio MP3 y etiquetas emocionales por frase compatibles con HyperVoice.
+- Selector de proveedor en pantalla principal.
+- Pantalla de conexiones para guardar las claves de Gemini, Azure y TaskAGI en preferencias privadas de la app.
+- Exportación local de WAV y MP3 según el motor.
+
+Pendiente antes de declarar esta edición terminada:
+
+- Compilación final de la rama y corrección de cualquier error.
+- Pruebas reales con claves válidas de cada proveedor.
+- Verificación de las cuotas disponibles en cada cuenta; la app no puede conocer el saldo exacto de cuota sin una API de consumo del proveedor.
+- Integración directa del modelo Kokoro ONNX dentro de la aplicación. El motor Kokoro instalado en otra aplicación del teléfono todavía no está conectado a este APK.
+- Prueba en Samsung Galaxy S10+ Android 12.
