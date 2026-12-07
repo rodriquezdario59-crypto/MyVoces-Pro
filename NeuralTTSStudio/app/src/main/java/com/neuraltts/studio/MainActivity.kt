@@ -47,7 +47,7 @@ fun NeuralTtsScreen() {
     var azureRegion by remember { mutableStateOf(prefs.getString("azure_region", "eastus") ?: "eastus") }
     var showApiDialog by remember { mutableStateOf(geminiKey.isBlank() && azureKey.isBlank()) }
 
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(prefs.getString("draft_text", "") ?: "") }
     val maxChars = 8000
     var selectedProvider by remember { mutableStateOf(TtsProvider.GEMINI) }
     var providerMenuExpanded by remember { mutableStateOf(false) }
@@ -57,8 +57,10 @@ fun NeuralTtsScreen() {
 
     var isGenerating by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("") }
-    var generatedAudioBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var generatedAudioType by remember { mutableStateOf("wav") }
+    var generatedAudioType by remember { mutableStateOf(prefs.getString("generated_audio_type", "wav") ?: "wav") }
+    var generatedAudioFile by remember {
+        mutableStateOf(File(context.filesDir, "last_generated_audio.$generatedAudioType").takeIf { it.exists() && it.length() > 44 })
+    }
     var isPlaying by remember { mutableStateOf(false) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
@@ -66,24 +68,33 @@ fun NeuralTtsScreen() {
         onDispose { mediaPlayer?.release() }
     }
 
-    fun playAudio(bytes: ByteArray, format: String) {
+    fun playAudio(audioFile: File) {
         try {
             mediaPlayer?.release()
-            val extension = if (format == "mp3") "mp3" else "wav"
-            val cacheFile = File(context.cacheDir, "preview_tts.$extension").apply { writeBytes(bytes) }
+            isPlaying = false
             mediaPlayer = MediaPlayer().apply {
-                setDataSource(cacheFile.absolutePath)
-                prepare()
+                setDataSource(audioFile.absolutePath)
+                setOnPreparedListener { player ->
+                    player.start()
+                    isPlaying = true
+                }
                 setOnCompletionListener { isPlaying = false }
-                start()
+                setOnErrorListener { _, what, extra ->
+                    isPlaying = false
+                    statusText = "Error de reproducción ($what/$extra)"
+                    true
+                }
+                prepareAsync()
             }
-            isPlaying = true
         } catch (e: Exception) {
-            Toast.makeText(context, "Playback error: ${e.message}", Toast.LENGTH_LONG).show()
+            isPlaying = false
+            Toast.makeText(context, "Error de reproducción: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
-    fun performDownload(bytes: ByteArray, format: String) {
+    fun performDownload(audioFile: File, format: String) {
+        try {
+            val bytes = audioFile.readBytes()
         try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val voiceName = when (selectedProvider) {
@@ -118,7 +129,10 @@ fun NeuralTtsScreen() {
             Spacer(Modifier.height(4.dp))
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = if (it.length <= maxChars) it else it.take(maxChars) },
+                onValueChange = {
+                    text = if (it.length <= maxChars) it else it.take(maxChars)
+                    prefs.edit().putString("draft_text", text).apply()
+                },
                 label = { Text("Texto para narrar (máximo 8.000 caracteres)") },
                 placeholder = { Text("Pega o escribe aquí tu texto...") },
                 modifier = Modifier.fillMaxWidth().height(220.dp),
@@ -146,7 +160,7 @@ fun NeuralTtsScreen() {
                     TtsProvider.values().forEach { provider ->
                         DropdownMenuItem(
                             text = { Column { Text(provider.title); Text(provider.description, style = MaterialTheme.typography.bodySmall) } },
-                            onClick = { selectedProvider = provider; providerMenuExpanded = false; generatedAudioBytes = null; statusText = "" }
+                            onClick = { selectedProvider = provider; providerMenuExpanded = false }
                         )
                     }
                 }
@@ -205,7 +219,6 @@ fun NeuralTtsScreen() {
                     }
                     scope.launch {
                         isGenerating = true
-                        generatedAudioBytes = null
                         mediaPlayer?.release()
                         mediaPlayer = null
                         isPlaying = false
@@ -227,9 +240,19 @@ fun NeuralTtsScreen() {
                                     ) { current, total -> statusText = "Azure: generando fragmento $current/$total..." }
                                 }
                             }
-                            generatedAudioBytes = audio
-                            statusText = "Audio listo · ${audio.size / 1024} KB · ${generatedAudioType.uppercase(Locale.ROOT)}"
-                            playAudio(audio, generatedAudioType)
+                            val outputFile = File(context.filesDir, "last_generated_audio.$generatedAudioType")
+                            val tempFile = File(context.filesDir, "last_generated_audio.tmp")
+                            tempFile.writeBytes(audio)
+                            if (outputFile.exists()) outputFile.delete()
+                            if (!tempFile.renameTo(outputFile)) {
+                                tempFile.copyTo(outputFile, overwrite = true)
+                                tempFile.delete()
+                            }
+                            require(outputFile.exists() && outputFile.length() > 44) { "No se pudo guardar el audio generado." }
+                            prefs.edit().putString("generated_audio_type", generatedAudioType).apply()
+                            generatedAudioFile = outputFile
+                            statusText = "Audio guardado en el teléfono · ${outputFile.length() / 1024} KB · listo para reproducir o descargar"
+                            playAudio(outputFile)
                         } catch (e: Exception) {
                             statusText = "Error: ${e.message}"
                         } finally {
@@ -256,20 +279,19 @@ fun NeuralTtsScreen() {
                     color = if (statusText.startsWith("Error")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
 
-            generatedAudioBytes?.let { bytes ->
+            generatedAudioFile?.takeIf { it.exists() && it.length() > 44 }?.let { audioFile ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
                         onClick = {
                             if (isPlaying) { mediaPlayer?.pause(); isPlaying = false }
-                            else if (mediaPlayer != null) { mediaPlayer?.start(); isPlaying = true }
-                            else playAudio(bytes, generatedAudioType)
+                            else playAudio(audioFile)
                         },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(6.dp)); Text(if (isPlaying) "Pausar" else "Reproducir")
                     }
-                    Button(onClick = { performDownload(bytes, generatedAudioType) }, modifier = Modifier.weight(1f)) {
+                    Button(onClick = { performDownload(audioFile, generatedAudioType) }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.Download, contentDescription = null)
                         Spacer(Modifier.width(6.dp)); Text("Guardar .${generatedAudioType.uppercase(Locale.ROOT)}")
                     }
