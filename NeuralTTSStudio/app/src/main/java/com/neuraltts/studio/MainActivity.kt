@@ -50,6 +50,11 @@ fun NeuralTtsScreen() {
     var externalVoices by remember { mutableStateOf<List<InstalledTtsBridge.VoiceOption>>(emptyList()) }
     var selectedExternalVoice by remember { mutableStateOf<String?>(null) }
     var installedEngineError by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        try { installedEngines = InstalledTtsBridge.discover(context) }
+        catch (e: Exception) { installedEngineError = e.message ?: "No se pudieron consultar los motores Android." }
+        prefs.edit().remove("azure_speech_key").remove("azure_region").apply()
+    }
 
     var text by remember { mutableStateOf(prefs.getString("draft_text", "") ?: "") }
     val maxChars = 8000
