@@ -1,6 +1,8 @@
 package com.neuraltts.studio
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.widget.Toast
@@ -60,13 +62,13 @@ fun NeuralTtsScreen() {
     val maxChars = 8000
     var selectedProvider by remember { mutableStateOf(TtsProvider.GEMINI) }
     LaunchedEffect(installedEngines) {
-        val priority = listOf(TtsProvider.VOX_SHERPA, TtsProvider.NEKOSPEAK, TtsProvider.POCKET_TTS, TtsProvider.ZUEIRA)
+        val priority = listOf(TtsProvider.VOX_SHERPA, TtsProvider.NEKOSPEAK, TtsProvider.POCKET_TTS)
         val firstAvailable = priority.firstOrNull { provider ->
             val aliases = when (provider) {
                 TtsProvider.VOX_SHERPA -> listOf("voxsherpa", "sherpa")
                 TtsProvider.NEKOSPEAK -> listOf("nekospeak", "neko")
                 TtsProvider.POCKET_TTS -> listOf("pockettts", "pocket")
-                TtsProvider.ZUEIRA -> listOf("zueira", "vozdezueira")
+                TtsProvider.ZUEIRA -> emptyList()
                 TtsProvider.GEMINI -> emptyList()
             }
             installedEngines.any { engine ->
@@ -288,6 +290,16 @@ fun NeuralTtsScreen() {
             Button(
                 onClick = {
                     if (selectedProvider == TtsProvider.GEMINI && geminiKey.isBlank()) { showApiDialog = true; return@Button }
+                    if (selectedProvider == TtsProvider.ZUEIRA) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Texto para narrar", text))
+                        val launchIntent = context.packageManager.getLaunchIntentForPackage("com.brunopiovan.avozdazueira")
+                        if (launchIntent != null) {
+                            context.startActivity(launchIntent)
+                            statusText = "Voz de Zueira abierta. El texto quedó copiado; genera el audio en esa aplicación."
+                        } else Toast.makeText(context, "No se encontró Voz de Zueira instalada.", Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     if (selectedProvider != TtsProvider.GEMINI && findInstalledEngine(selectedProvider) == null) {
                         Toast.makeText(context, "No se detectó " + selectedProvider.title + " como servicio TTS de Android.", Toast.LENGTH_LONG).show()
                         return@Button
