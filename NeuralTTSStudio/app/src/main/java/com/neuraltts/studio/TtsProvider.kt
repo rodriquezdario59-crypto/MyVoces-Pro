@@ -4,6 +4,6 @@ enum class TtsProvider(val title: String, val description: String, val installed
     VOX_SHERPA("VoxSherpa TTS", "Motor instalado en Android · voz local", "VoxSherpa"),
     NEKOSPEAK("NekoSpeak", "Motor instalado en Android · voz local", "NekoSpeak"),
     POCKET_TTS("Pocket TTS", "Motor instalado en Android · voz local", "Pocket TTS"),
-    ZUEIRA("Voz de Zueira", "Motor instalado en Android · voz local", "Voz de Zueira"),
+    ZUEIRA("Voz de Zueira", "Abrir aplicación externa; no expone un motor TTS Android propio"),
     GEMINI("Gemini TTS", "Google AI Studio · voz expresiva")
 }
