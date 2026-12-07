@@ -113,7 +113,7 @@ fun NeuralTtsScreen() {
     }
 
     val saveAsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("audio/wav")
+        contract = ActivityResultContracts.CreateDocument(if (generatedAudioType == "mp3") "audio/mpeg" else "audio/wav")
     ) { destinationUri ->
         if (destinationUri != null) {
             try {
@@ -132,6 +132,44 @@ fun NeuralTtsScreen() {
     var lastVoiceName by remember { mutableStateOf(prefs.getString("last_audio_voice", "Voice") ?: "Voice") }
     var isPlaying by remember { mutableStateOf(false) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    // Zueira es una aplicación independiente: el usuario genera y comparte/guarda allí el MP3,
+    // y luego lo importa aquí mediante el selector seguro de documentos de Android.
+    val importAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { sourceUri ->
+        if (sourceUri != null) {
+            try {
+                val tempFile = File(context.filesDir, "last_generated_audio.import")
+                val outputFile = File(context.filesDir, "last_generated_audio.mp3")
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("No se pudo leer el archivo seleccionado.")
+                require(tempFile.exists() && tempFile.length() > 44) { "El archivo de audio está vacío o no es válido." }
+                mediaPlayer?.release()
+                mediaPlayer = null
+                isPlaying = false
+                if (outputFile.exists()) outputFile.delete()
+                if (!tempFile.renameTo(outputFile)) {
+                    tempFile.copyTo(outputFile, overwrite = true)
+                    tempFile.delete()
+                }
+                generatedAudioType = "mp3"
+                generatedAudioFile = outputFile
+                lastProviderName = "ZUEIRA"
+                lastVoiceName = "Importada"
+                prefs.edit()
+                    .putString("generated_audio_type", "mp3")
+                    .putString("last_audio_provider", lastProviderName)
+                    .putString("last_audio_voice", lastVoiceName)
+                    .apply()
+                statusText = "MP3 de Voz de Zueira importado correctamente. Ya puedes reproducirlo o descargarlo."
+            } catch (e: Exception) {
+                statusText = "Error al importar el audio: ${e.message ?: e.javaClass.simpleName}"
+                Toast.makeText(context, statusText, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose { mediaPlayer?.release() }
@@ -393,10 +431,18 @@ fun NeuralTtsScreen() {
                 ) {
                     Text("RESULTADO DEL AUDIO", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        if (audioReady) "Audio generado y guardado temporalmente. Ya puedes escucharlo o descargarlo."
-                        else "Después de generar el audio, aquí aparecerán los controles para reproducirlo y descargarlo.",
+                        if (audioReady) "Audio disponible (${generatedAudioType.uppercase(Locale.ROOT)}). Ya puedes escucharlo o descargarlo."
+                        else "Genera un audio o importa un MP3 creado en Voz de Zueira.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    OutlinedButton(
+                        onClick = { importAudioLauncher.launch(arrayOf("audio/mpeg", "audio/mp3", "audio/*")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.FileOpen, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Importar audio de Voz de Zueira (MP3)")
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             enabled = audioReady,
@@ -424,7 +470,7 @@ fun NeuralTtsScreen() {
                             enabled = audioReady,
                             onClick = {
                                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                saveAsLauncher.launch("MyVoces_" + lastProviderName + "_" + stamp + ".wav")
+                                saveAsLauncher.launch("MyVoces_" + lastProviderName + "_" + stamp + "." + generatedAudioType)
                             },
                             modifier = Modifier.weight(1f)
                         ) {
@@ -437,8 +483,9 @@ fun NeuralTtsScreen() {
                                 generatedAudioFile?.let { source ->
                                     try {
                                         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                        val name = "MyVoces_" + lastProviderName + "_" + stamp + ".wav"
-                                        val path = AudioFileUtils.saveToMusic(context, source.readBytes(), name, "audio/wav")
+                                        val name = "MyVoces_" + lastProviderName + "_" + stamp + "." + generatedAudioType
+                                        val mime = if (generatedAudioType == "mp3") "audio/mpeg" else "audio/wav"
+                                        val path = AudioFileUtils.saveToMusic(context, source.readBytes(), name, mime)
                                         Toast.makeText(context, "Audio guardado en " + path, Toast.LENGTH_LONG).show()
                                     } catch (e: Exception) {
                                         Toast.makeText(context, "Error al guardar en Música: " + e.message, Toast.LENGTH_LONG).show()
