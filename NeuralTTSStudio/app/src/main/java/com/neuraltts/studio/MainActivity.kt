@@ -188,6 +188,8 @@ fun NeuralTtsScreen() {
                 }
             }
 
+            ChatterboxModelsCard()
+
             Text(
                 when (selectedProvider) {
                     TtsProvider.GEMINI -> "20 voces Gemini disponibles · estilos expresivos"
