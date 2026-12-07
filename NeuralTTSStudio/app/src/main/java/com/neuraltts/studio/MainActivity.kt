@@ -45,9 +45,7 @@ fun NeuralTtsScreen() {
     var geminiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var azureKey by remember { mutableStateOf(prefs.getString("azure_speech_key", "") ?: "") }
     var azureRegion by remember { mutableStateOf(prefs.getString("azure_region", "eastus") ?: "eastus") }
-    var taskAgiKey by remember { mutableStateOf(prefs.getString("taskagi_api_key", "") ?: "") }
-    var taskAgiVoice by remember { mutableStateOf(prefs.getString("taskagi_voice", "Jason") ?: "Jason") }
-    var showApiDialog by remember { mutableStateOf(geminiKey.isBlank() && azureKey.isBlank() && taskAgiKey.isBlank()) }
+    var showApiDialog by remember { mutableStateOf(geminiKey.isBlank() && azureKey.isBlank()) }
 
     var text by remember { mutableStateOf("") }
     val maxChars = 8000
@@ -91,7 +89,6 @@ fun NeuralTtsScreen() {
             val voiceName = when (selectedProvider) {
                 TtsProvider.GEMINI -> selectedVoice.id
                 TtsProvider.AZURE -> AzureSpeechClient.spanishVoice(selectedVoice.gender)
-                TtsProvider.TASKAGI -> taskAgiVoice
             }
             val fileName = "MyVoces_${selectedProvider.name}_${voiceName}_$timestamp.$format"
             val mime = if (format == "mp3") "audio/mpeg" else "audio/wav"
@@ -159,13 +156,11 @@ fun NeuralTtsScreen() {
                 when (selectedProvider) {
                     TtsProvider.GEMINI -> "20 voces Gemini disponibles · estilos expresivos"
                     TtsProvider.AZURE -> "Voces neuronales españolas de Microsoft · F0 gratuito sujeto a cuota"
-                    TtsProvider.TASKAGI -> "HyperVoice · voz y dirección emocional por frase"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary
             )
 
-            if (selectedProvider != TtsProvider.TASKAGI) {
                 Text("Voz", style = MaterialTheme.typography.titleSmall)
                 ExposedDropdownMenuBox(
                     expanded = voiceMenuExpanded,
@@ -189,9 +184,6 @@ fun NeuralTtsScreen() {
                         }
                     }
                 }
-            } else {
-                Text("Voz TaskAGI: $taskAgiVoice", style = MaterialTheme.typography.bodyMedium)
-            }
 
             Text("Estilo de narración", style = MaterialTheme.typography.titleSmall)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,7 +197,6 @@ fun NeuralTtsScreen() {
                     val hasKey = when (selectedProvider) {
                         TtsProvider.GEMINI -> geminiKey.isNotBlank()
                         TtsProvider.AZURE -> azureKey.isNotBlank()
-                        TtsProvider.TASKAGI -> taskAgiKey.isNotBlank()
                     }
                     if (!hasKey) { showApiDialog = true; return@Button }
                     if (text.isBlank()) {
@@ -234,13 +225,6 @@ fun NeuralTtsScreen() {
                                         subscriptionKey = azureKey, region = azureRegion, text = text,
                                         voiceName = AzureSpeechClient.spanishVoice(selectedVoice.gender)
                                     ) { current, total -> statusText = "Azure: generando fragmento $current/$total..." }
-                                }
-                                TtsProvider.TASKAGI -> {
-                                    generatedAudioType = "mp3"
-                                    audio = TaskAgiTtsClient.synthesize(
-                                        apiKey = taskAgiKey, text = text, voice = taskAgiVoice,
-                                        emotion = selectedStyle.label
-                                    ) { current, total -> statusText = "TaskAGI: generando $current/$total..." }
                                 }
                             }
                             generatedAudioBytes = audio
@@ -299,8 +283,6 @@ fun NeuralTtsScreen() {
         var tempGemini by remember { mutableStateOf(geminiKey) }
         var tempAzure by remember { mutableStateOf(azureKey) }
         var tempRegion by remember { mutableStateOf(azureRegion) }
-        var tempTaskAgi by remember { mutableStateOf(taskAgiKey) }
-        var tempTaskVoice by remember { mutableStateOf(taskAgiVoice) }
         AlertDialog(
             onDismissRequest = { showApiDialog = false },
             title = { Text("Conexiones de motores") },
@@ -312,10 +294,6 @@ fun NeuralTtsScreen() {
                     Text("Azure Speech F0 · Microsoft", fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(tempAzure, { tempAzure = it }, label = { Text("Azure Speech key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(tempRegion, { tempRegion = it.trim() }, label = { Text("Azure region (ej. eastus)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Divider()
-                    Text("TaskAGI HyperVoice", fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(tempTaskAgi, { tempTaskAgi = it }, label = { Text("TaskAGI API key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(tempTaskVoice, { tempTaskVoice = it }, label = { Text("Nombre de voz (ej. Jason)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Las claves se guardan en las preferencias privadas de esta aplicación. No las compartas ni las publiques en GitHub.", style = MaterialTheme.typography.bodySmall)
                 }
             },
@@ -324,14 +302,10 @@ fun NeuralTtsScreen() {
                     geminiKey = tempGemini.trim()
                     azureKey = tempAzure.trim()
                     azureRegion = tempRegion.trim().ifBlank { "eastus" }
-                    taskAgiKey = tempTaskAgi.trim()
-                    taskAgiVoice = tempTaskVoice.trim().ifBlank { "Jason" }
                     prefs.edit()
                         .putString("gemini_api_key", geminiKey)
                         .putString("azure_speech_key", azureKey)
                         .putString("azure_region", azureRegion)
-                        .putString("taskagi_api_key", taskAgiKey)
-                        .putString("taskagi_voice", taskAgiVoice)
                         .apply()
                     showApiDialog = false
                 }) { Text("Guardar conexiones") }
