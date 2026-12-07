@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -66,6 +68,23 @@ fun NeuralTtsScreen() {
                     .takeIf { it.exists() && it.length() > 44 }
         )
     }
+
+    val saveAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/wav")
+    ) { destinationUri ->
+        if (destinationUri != null) {
+            try {
+                val source = generatedAudioFile ?: throw IllegalStateException("No hay audio generado.")
+                require(source.exists() && source.length() > 44) { "El audio no es válido." }
+                context.contentResolver.openOutputStream(destinationUri)?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IllegalStateException("No se pudo guardar en la ubicación elegida.")
+                Toast.makeText(context, "Audio guardado en la ubicación elegida.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Error al guardar: " + e.message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     var lastProviderName by remember { mutableStateOf(prefs.getString("last_audio_provider", "GEMINI") ?: "GEMINI") }
     var lastVoiceName by remember { mutableStateOf(prefs.getString("last_audio_voice", "Voice") ?: "Voice") }
     var isPlaying by remember { mutableStateOf(false) }
@@ -107,7 +126,7 @@ fun NeuralTtsScreen() {
             val fileName = "MyVoces_${lastProviderName}_${lastVoiceName}_$timestamp.$format"
             val mime = if (format == "mp3") "audio/mpeg" else "audio/wav"
             val savedPath = AudioFileUtils.saveToDownloads(context, bytes, fileName, mime)
-            Toast.makeText(context, "Audio descargado: $savedPath", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Audio descargado en $savedPath", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             Toast.makeText(context, "Error al descargar: ${e.message}", Toast.LENGTH_LONG).show()
         }
@@ -310,7 +329,7 @@ fun NeuralTtsScreen() {
                         else "Después de generar el audio, aquí aparecerán los controles para reproducirlo y descargarlo.",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             enabled = audioReady,
                             onClick = {
@@ -325,13 +344,43 @@ fun NeuralTtsScreen() {
                         }
                         Button(
                             enabled = audioReady,
-                            onClick = {
-                                generatedAudioFile?.let { performDownload(it, generatedAudioType) }
-                            },
+                            onClick = { generatedAudioFile?.let { performDownload(it, generatedAudioType) } },
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null)
-                            Spacer(Modifier.width(6.dp)); Text("DESCARGAR WAV")
+                            Spacer(Modifier.width(6.dp)); Text("Descargas")
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            enabled = audioReady,
+                            onClick = {
+                                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                saveAsLauncher.launch("MyVoces_" + lastProviderName + "_" + stamp + ".wav")
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.width(6.dp)); Text("Elegir ubicación")
+                        }
+                        OutlinedButton(
+                            enabled = audioReady,
+                            onClick = {
+                                generatedAudioFile?.let { source ->
+                                    try {
+                                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                        val name = "MyVoces_" + lastProviderName + "_" + stamp + ".wav"
+                                        val path = AudioFileUtils.saveToMusic(context, source.readBytes(), name, "audio/wav")
+                                        Toast.makeText(context, "Audio guardado en " + path, Toast.LENGTH_LONG).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Error al guardar en Música: " + e.message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.MusicNote, contentDescription = null)
+                            Spacer(Modifier.width(6.dp)); Text("Música")
                         }
                     }
                 }
