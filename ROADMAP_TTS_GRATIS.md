@@ -71,9 +71,8 @@ Implementación añadida para validación:
 
 - Gemini TTS: conserva el cliente existente y su catálogo de voces.
 - Azure Speech F0: cliente REST regional, voces neuronales españolas y salida WAV PCM.
-- TaskAGI HyperVoice V5: cliente REST Bearer, descarga de audio MP3 y etiquetas emocionales por frase compatibles con HyperVoice.
 - Selector de proveedor en pantalla principal.
-- Pantalla de conexiones para guardar las claves de Gemini, Azure y TaskAGI en preferencias privadas de la app.
+- Pantalla de conexiones para guardar las claves de Gemini y Azure en preferencias privadas de la app.
 - Exportación local de WAV y MP3 según el motor.
 
 Pendiente antes de declarar esta edición terminada:
@@ -83,3 +82,10 @@ Pendiente antes de declarar esta edición terminada:
 - Verificación de las cuotas disponibles en cada cuenta; la app no puede conocer el saldo exacto de cuota sin una API de consumo del proveedor.
 - Integración directa del modelo Kokoro ONNX dentro de la aplicación. El motor Kokoro instalado en otra aplicación del teléfono todavía no está conectado a este APK.
 - Prueba en Samsung Galaxy S10+ Android 12.
+
+
+## Decisión de proveedores — 7 de diciembre de 2026
+
+- TaskAGI HyperVoice se elimina del producto: el plan gratuito del usuario no incluye acceso API ni permite crear claves.
+- Se conservan exclusivamente Gemini TTS y Azure Speech F0 como proveedores remotos configurables.
+- No se guardan ni se publican claves API en el repositorio.
