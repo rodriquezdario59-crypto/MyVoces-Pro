@@ -59,8 +59,15 @@ fun NeuralTtsScreen() {
     var statusText by remember { mutableStateOf("") }
     var generatedAudioType by remember { mutableStateOf(prefs.getString("generated_audio_type", "wav") ?: "wav") }
     var generatedAudioFile by remember {
-        mutableStateOf(File(context.filesDir, "last_generated_audio.$generatedAudioType").takeIf { it.exists() && it.length() > 44 })
+        mutableStateOf(
+            File(context.filesDir, "last_generated_audio.$generatedAudioType")
+                .takeIf { it.exists() && it.length() > 44 }
+                ?: File(context.filesDir, "last_generated_audio.wav")
+                    .takeIf { it.exists() && it.length() > 44 }
+        )
     }
+    var lastProviderName by remember { mutableStateOf(prefs.getString("last_audio_provider", "GEMINI") ?: "GEMINI") }
+    var lastVoiceName by remember { mutableStateOf(prefs.getString("last_audio_voice", "Voice") ?: "Voice") }
     var isPlaying by remember { mutableStateOf(false) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
@@ -97,11 +104,7 @@ fun NeuralTtsScreen() {
             require(audioFile.exists() && audioFile.length() > 44) { "No hay un audio válido para descargar." }
             val bytes = audioFile.readBytes()
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val voiceName = when (selectedProvider) {
-                TtsProvider.GEMINI -> selectedVoice.id
-                TtsProvider.AZURE -> AzureSpeechClient.spanishVoice(selectedVoice.gender)
-            }
-            val fileName = "MyVoces_${selectedProvider.name}_${voiceName}_$timestamp.$format"
+            val fileName = "MyVoces_${lastProviderName}_${lastVoiceName}_$timestamp.$format"
             val mime = if (format == "mp3") "audio/mpeg" else "audio/wav"
             val savedPath = AudioFileUtils.saveToDownloads(context, bytes, fileName, mime)
             Toast.makeText(context, "Audio descargado: $savedPath", Toast.LENGTH_LONG).show()
@@ -223,24 +226,29 @@ fun NeuralTtsScreen() {
                         mediaPlayer = null
                         isPlaying = false
                         try {
+                            val providerAtStart = selectedProvider
+                            val voiceAtStart = if (providerAtStart == TtsProvider.GEMINI)
+                                selectedVoice.id else AzureSpeechClient.spanishVoice(selectedVoice.gender)
+                            val styleAtStart = selectedStyle.promptInstruction
+                            val textAtStart = text
                             val audio: ByteArray
-                            when (selectedProvider) {
+                            when (providerAtStart) {
                                 TtsProvider.GEMINI -> {
                                     generatedAudioType = "wav"
                                     audio = GeminiTtsClient.synthesizeFullText(
-                                        apiKey = geminiKey, text = text, voiceId = selectedVoice.id,
-                                        styleInstruction = selectedStyle.promptInstruction
+                                        apiKey = geminiKey, text = textAtStart, voiceId = voiceAtStart,
+                                        styleInstruction = styleAtStart
                                     ) { current, total -> statusText = "Gemini: generando fragmento $current/$total..." }
                                 }
                                 TtsProvider.AZURE -> {
                                     generatedAudioType = "wav"
                                     audio = AzureSpeechClient.synthesize(
-                                        subscriptionKey = azureKey, region = azureRegion, text = text,
-                                        voiceName = AzureSpeechClient.spanishVoice(selectedVoice.gender)
+                                        subscriptionKey = azureKey, region = azureRegion, text = textAtStart,
+                                        voiceName = voiceAtStart
                                     ) { current, total -> statusText = "Azure: generando fragmento $current/$total..." }
                                 }
                             }
-                            val outputFile = File(context.filesDir, "last_generated_audio.$generatedAudioType")
+                            val outputFile = File(context.filesDir, "last_generated_audio.wav")
                             val tempFile = File(context.filesDir, "last_generated_audio.tmp")
                             tempFile.writeBytes(audio)
                             if (outputFile.exists()) outputFile.delete()
@@ -249,12 +257,20 @@ fun NeuralTtsScreen() {
                                 tempFile.delete()
                             }
                             require(outputFile.exists() && outputFile.length() > 44) { "No se pudo guardar el audio generado." }
-                            prefs.edit().putString("generated_audio_type", generatedAudioType).apply()
+                            generatedAudioType = "wav"
+                            lastProviderName = providerAtStart.name
+                            lastVoiceName = voiceAtStart
+                            prefs.edit()
+                                .putString("generated_audio_type", "wav")
+                                .putString("last_audio_provider", lastProviderName)
+                                .putString("last_audio_voice", lastVoiceName)
+                                .apply()
                             generatedAudioFile = outputFile
-                            statusText = "Audio guardado en el teléfono · ${outputFile.length() / 1024} KB · listo para reproducir o descargar"
-                            playAudio(outputFile)
+                            statusText = "Audio listo y guardado · ${outputFile.length() / 1024} KB. Pulsa Reproducir o Descargar cuando quieras."
+                            // No iniciar la reproducción automáticamente: mantener la pantalla estable
+                            // para que el usuario pueda revisar y descargar el audio.
                         } catch (e: Exception) {
-                            statusText = "Error: ${e.message}"
+                            statusText = "Error: ${e.message ?: e.javaClass.simpleName}"
                         } finally {
                             isGenerating = false
                         }
