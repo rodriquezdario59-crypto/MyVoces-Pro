@@ -14,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildTypes {
@@ -34,6 +35,12 @@ android {
     buildFeatures {
         compose = true
     }
+
+    androidResources { noCompress += listOf("bin", "pte", "json") }
+
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
 }
 
 dependencies {
@@ -50,13 +57,4 @@ dependencies {
     // ExecuTorch Android runtime used by the Chatterbox .pte inference pipeline.
     implementation("org.pytorch:executorch-android:0.6.0")
 
-    androidResources { noCompress += listOf("bin", "pte", "json") }
-
-    defaultConfig {
-        ndk { abiFilters += listOf("arm64-v8a") }
-    }
-
-    packaging {
-        jniLibs { useLegacyPackaging = true }
-    }
 }
