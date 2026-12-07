@@ -94,8 +94,8 @@ fun NeuralTtsScreen() {
 
     fun performDownload(audioFile: File, format: String) {
         try {
+            require(audioFile.exists() && audioFile.length() > 44) { "No hay un audio válido para descargar." }
             val bytes = audioFile.readBytes()
-        try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val voiceName = when (selectedProvider) {
                 TtsProvider.GEMINI -> selectedVoice.id
@@ -103,10 +103,10 @@ fun NeuralTtsScreen() {
             }
             val fileName = "MyVoces_${selectedProvider.name}_${voiceName}_$timestamp.$format"
             val mime = if (format == "mp3") "audio/mpeg" else "audio/wav"
-            val path = AudioFileUtils.saveToDownloads(context, bytes, fileName, mime)
-            Toast.makeText(context, "Audio guardado: $path", Toast.LENGTH_LONG).show()
+            val savedPath = AudioFileUtils.saveToDownloads(context, bytes, fileName, mime)
+            Toast.makeText(context, "Audio descargado: $savedPath", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(context, "Error al guardar: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Error al descargar: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
