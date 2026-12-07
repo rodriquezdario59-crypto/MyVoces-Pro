@@ -329,6 +329,10 @@ fun NeuralTtsScreen() {
                 onClick = {
                     if (selectedProvider == TtsProvider.GEMINI && geminiKey.isBlank()) { showApiDialog = true; return@Button }
                     if (selectedProvider == TtsProvider.ZUEIRA) {
+                        if (text.isBlank()) {
+                            Toast.makeText(context, "Escribe o pega un texto primero.", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("Texto para narrar", text))
                         val launchIntent = context.packageManager.getLaunchIntentForPackage("com.brunopiovan.avozdazueira")
@@ -439,7 +443,7 @@ fun NeuralTtsScreen() {
                         onClick = { importAudioLauncher.launch(arrayOf("audio/mpeg", "audio/mp3", "audio/*")) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.FileOpen, contentDescription = null)
+                        Icon(Icons.Default.FolderOpen, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("Importar audio de Voz de Zueira (MP3)")
                     }
