@@ -50,27 +50,27 @@ fun NeuralTtsScreen() {
     var externalVoices by remember { mutableStateOf<List<InstalledTtsBridge.VoiceOption>>(emptyList()) }
     var selectedExternalVoice by remember { mutableStateOf<String?>(null) }
     var installedEngineError by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        try {
-            installedEngines = InstalledTtsBridge.discover(context)
-            val priority = listOf(TtsProvider.VOX_SHERPA, TtsProvider.NEKOSPEAK, TtsProvider.POCKET_TTS, TtsProvider.ZUEIRA)
-            val firstAvailable = priority.firstOrNull { provider ->
-                val aliases = when (provider) {
-                    TtsProvider.VOX_SHERPA -> listOf("voxsherpa", "sherpa")
-                    TtsProvider.NEKOSPEAK -> listOf("nekospeak", "neko")
-                    TtsProvider.POCKET_TTS -> listOf("pockettts", "pocket")
-                    TtsProvider.ZUEIRA -> listOf("zueira", "vozdezueira")
-                    TtsProvider.GEMINI -> emptyList()
-                }
-                installedEngines.any { engine ->
-                    val label = engine.label.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
-                    val pkg = engine.packageName.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
-                    aliases.any { label.contains(it) || pkg.contains(it) }
-                }
+
+    var text by remember { mutableStateOf(prefs.getString("draft_text", "") ?: "") }
+    val maxChars = 8000
+    var selectedProvider by remember { mutableStateOf(TtsProvider.GEMINI) }
+    LaunchedEffect(installedEngines) {
+        val priority = listOf(TtsProvider.VOX_SHERPA, TtsProvider.NEKOSPEAK, TtsProvider.POCKET_TTS, TtsProvider.ZUEIRA)
+        val firstAvailable = priority.firstOrNull { provider ->
+            val aliases = when (provider) {
+                TtsProvider.VOX_SHERPA -> listOf("voxsherpa", "sherpa")
+                TtsProvider.NEKOSPEAK -> listOf("nekospeak", "neko")
+                TtsProvider.POCKET_TTS -> listOf("pockettts", "pocket")
+                TtsProvider.ZUEIRA -> listOf("zueira", "vozdezueira")
+                TtsProvider.GEMINI -> emptyList()
             }
-            if (firstAvailable != null) selectedProvider = firstAvailable
-        } catch (e: Exception) { installedEngineError = e.message ?: "No se pudieron consultar los motores Android." }
-        prefs.edit().remove("azure_speech_key").remove("azure_region").apply()
+            installedEngines.any { engine ->
+                val label = engine.label.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+                val pkg = engine.packageName.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+                aliases.any { label.contains(it) || pkg.contains(it) }
+            }
+        }
+        if (firstAvailable != null) selectedProvider = firstAvailable
     }
     fun findInstalledEngine(provider: TtsProvider): InstalledTtsBridge.Engine? {
         val key = provider.installedEngineLabel?.lowercase(Locale.ROOT) ?: return null
@@ -88,9 +88,6 @@ fun NeuralTtsScreen() {
         }
     }
 
-    var text by remember { mutableStateOf(prefs.getString("draft_text", "") ?: "") }
-    val maxChars = 8000
-    var selectedProvider by remember { mutableStateOf(TtsProvider.GEMINI) }
     var providerMenuExpanded by remember { mutableStateOf(false) }
     var selectedVoice by remember { mutableStateOf(TtsCatalog.voices.first()) }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
@@ -275,10 +272,11 @@ fun NeuralTtsScreen() {
                     if (engine != null) try { externalVoices = InstalledTtsBridge.voices(context, engine.packageName) } catch (_: Exception) { externalVoices = emptyList() }
                 }
             }
-            Text("Estilo de narración", style = MaterialTheme.typography.titleSmall)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(TtsCatalog.styles) { style ->
-                    FilterChip(selected = selectedStyle == style, onClick = { selectedStyle = style }, label = { Text(style.label) })
+            if (selectedProvider == TtsProvider.GEMINI) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(TtsCatalog.styles) { style ->
+                        FilterChip(selected = selectedStyle == style, onClick = { selectedStyle = style }, label = { Text(style.label) })
+                    }
                 }
             }
 
