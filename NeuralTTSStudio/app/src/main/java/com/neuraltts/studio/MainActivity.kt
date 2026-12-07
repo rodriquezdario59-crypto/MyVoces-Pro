@@ -45,9 +45,20 @@ fun NeuralTtsScreen() {
     val prefs = remember { context.getSharedPreferences("neural_tts_prefs", Context.MODE_PRIVATE) }
 
     var geminiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
-    var azureKey by remember { mutableStateOf(prefs.getString("azure_speech_key", "") ?: "") }
-    var azureRegion by remember { mutableStateOf(prefs.getString("azure_region", "eastus") ?: "eastus") }
-    var showApiDialog by remember { mutableStateOf(geminiKey.isBlank() && azureKey.isBlank()) }
+    var showApiDialog by remember { mutableStateOf(geminiKey.isBlank()) }
+    var installedEngines by remember { mutableStateOf<List<InstalledTtsBridge.Engine>>(emptyList()) }
+    var externalVoices by remember { mutableStateOf<List<InstalledTtsBridge.VoiceOption>>(emptyList()) }
+    var selectedExternalVoice by remember { mutableStateOf<String?>(null) }
+    var installedEngineError by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        try { installedEngines = InstalledTtsBridge.discover(context) }
+        catch (e: Exception) { installedEngineError = e.message ?: "No se pudieron consultar los motores Android." }
+        prefs.edit().remove("azure_speech_key").remove("azure_region").apply()
+    }
+    fun findInstalledEngine(provider: TtsProvider): InstalledTtsBridge.Engine? {
+        val key = provider.installedEngineLabel?.lowercase(Locale.ROOT) ?: return null
+        return installedEngines.firstOrNull { it.label.lowercase(Locale.ROOT).contains(key) || it.packageName.lowercase(Locale.ROOT).contains(key.replace(" ", "")) }
+    }
 
     var text by remember { mutableStateOf(prefs.getString("draft_text", "") ?: "") }
     val maxChars = 8000
@@ -188,12 +199,15 @@ fun NeuralTtsScreen() {
                 }
             }
 
+            if (installedEngineError.isNotBlank()) Text(installedEngineError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text("Motores Android detectados: " + installedEngines.size, style = MaterialTheme.typography.bodySmall)
             ChatterboxModelsCard()
 
             Text(
                 when (selectedProvider) {
                     TtsProvider.GEMINI -> "20 voces Gemini disponibles · estilos expresivos"
-                    TtsProvider.AZURE -> "Voces neuronales españolas de Microsoft · F0 gratuito sujeto a cuota"
+                    else -> findInstalledEngine(selectedProvider)?.let { "Conectado a " + it.label + " · voces españolas del motor" }
+                        ?: "Motor no detectado. Comprueba que esté instalado y habilitado en Ajustes de Android."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary
@@ -207,22 +221,32 @@ fun NeuralTtsScreen() {
                     OutlinedTextField(
                         value = if (selectedProvider == TtsProvider.GEMINI)
                             "${selectedVoice.displayName} (${selectedVoice.gender}) — ${selectedVoice.description}"
-                        else "${AzureSpeechClient.spanishVoice(selectedVoice.gender)} · español de España",
+                        else selectedExternalVoice ?: "Voz predeterminada del motor",
                         onValueChange = {},
                         readOnly = true,
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded) },
                         modifier = Modifier.menuAnchor().fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = voiceMenuExpanded, onDismissRequest = { voiceMenuExpanded = false }) {
-                        TtsCatalog.voices.forEach { voice ->
-                            DropdownMenuItem(
-                                text = { Text("${voice.displayName} (${voice.gender}) — ${voice.description}") },
-                                onClick = { selectedVoice = voice; voiceMenuExpanded = false }
-                            )
+                        if (selectedProvider == TtsProvider.GEMINI) {
+                            TtsCatalog.voices.forEach { voice ->
+                                DropdownMenuItem(text = { Text("${voice.displayName} (${voice.gender}) — ${voice.description}") }, onClick = { selectedVoice = voice; voiceMenuExpanded = false })
+                            }
+                        } else {
+                            externalVoices.forEach { voice -> DropdownMenuItem(text = { Text(voice.label + " · " + voice.locale) }, onClick = { selectedExternalVoice = voice.name; voiceMenuExpanded = false }) }
+                            if (externalVoices.isEmpty()) DropdownMenuItem(text = { Text("Usar voz predeterminada del motor") }, onClick = { selectedExternalVoice = null; voiceMenuExpanded = false })
                         }
                     }
                 }
 
+            LaunchedEffect(selectedProvider, installedEngines) {
+                externalVoices = emptyList()
+                selectedExternalVoice = null
+                if (selectedProvider != TtsProvider.GEMINI) {
+                    val engine = findInstalledEngine(selectedProvider)
+                    if (engine != null) try { externalVoices = InstalledTtsBridge.voices(context, engine.packageName) } catch (_: Exception) { externalVoices = emptyList() }
+                }
+            }
             Text("Estilo de narración", style = MaterialTheme.typography.titleSmall)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(TtsCatalog.styles) { style ->
@@ -232,11 +256,11 @@ fun NeuralTtsScreen() {
 
             Button(
                 onClick = {
-                    val hasKey = when (selectedProvider) {
-                        TtsProvider.GEMINI -> geminiKey.isNotBlank()
-                        TtsProvider.AZURE -> azureKey.isNotBlank()
+                    if (selectedProvider == TtsProvider.GEMINI && geminiKey.isBlank()) { showApiDialog = true; return@Button }
+                    if (selectedProvider != TtsProvider.GEMINI && findInstalledEngine(selectedProvider) == null) {
+                        Toast.makeText(context, "No se detectó " + selectedProvider.title + " como servicio TTS de Android.", Toast.LENGTH_LONG).show()
+                        return@Button
                     }
-                    if (!hasKey) { showApiDialog = true; return@Button }
                     if (text.isBlank()) {
                         Toast.makeText(context, "Escribe o pega un texto primero.", Toast.LENGTH_SHORT).show()
                         return@Button
@@ -248,8 +272,7 @@ fun NeuralTtsScreen() {
                         isPlaying = false
                         try {
                             val providerAtStart = selectedProvider
-                            val voiceAtStart = if (providerAtStart == TtsProvider.GEMINI)
-                                selectedVoice.id else AzureSpeechClient.spanishVoice(selectedVoice.gender)
+                            val voiceAtStart = if (providerAtStart == TtsProvider.GEMINI) selectedVoice.id else selectedExternalVoice ?: "default"
                             val styleAtStart = selectedStyle.promptInstruction
                             val textAtStart = text
                             val audio: ByteArray
@@ -261,12 +284,12 @@ fun NeuralTtsScreen() {
                                         styleInstruction = styleAtStart
                                     ) { current, total -> statusText = "Gemini: generando fragmento $current/$total..." }
                                 }
-                                TtsProvider.AZURE -> {
+                                else -> {
                                     generatedAudioType = "wav"
-                                    audio = AzureSpeechClient.synthesize(
-                                        subscriptionKey = azureKey, region = azureRegion, text = textAtStart,
-                                        voiceName = voiceAtStart
-                                    ) { current, total -> statusText = "Azure: generando fragmento $current/$total..." }
+                                    val engine = findInstalledEngine(providerAtStart) ?: throw IllegalStateException(providerAtStart.title + " no está disponible.")
+                                    audio = InstalledTtsBridge.synthesize(context, engine.packageName, if (voiceAtStart == "default") null else voiceAtStart, textAtStart, File(context.cacheDir, "tts_output.wav")) { current, total ->
+                                        statusText = providerAtStart.title + ": generando fragmento " + current + "/" + total + "..."
+                                    }
                                 }
                             }
                             val outputFile = File(context.filesDir, "last_generated_audio.wav")
@@ -393,8 +416,6 @@ fun NeuralTtsScreen() {
 
     if (showApiDialog) {
         var tempGemini by remember { mutableStateOf(geminiKey) }
-        var tempAzure by remember { mutableStateOf(azureKey) }
-        var tempRegion by remember { mutableStateOf(azureRegion) }
         AlertDialog(
             onDismissRequest = { showApiDialog = false },
             title = { Text("Conexiones de motores") },
@@ -403,22 +424,14 @@ fun NeuralTtsScreen() {
                     Text("Gemini TTS · Google AI Studio", fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(tempGemini, { tempGemini = it }, label = { Text("Gemini API key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Divider()
-                    Text("Azure Speech F0 · Microsoft", fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(tempAzure, { tempAzure = it }, label = { Text("Azure Speech key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(tempRegion, { tempRegion = it.trim() }, label = { Text("Azure region (ej. eastus)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text("Las claves se guardan en las preferencias privadas de esta aplicación. No las compartas ni las publiques en GitHub.", style = MaterialTheme.typography.bodySmall)
+                    Text("Los motores instalados se conectan mediante el servicio TTS de Android. Sus claves y modelos permanecen en sus propias aplicaciones.", style = MaterialTheme.typography.bodySmall)
+                    Text("La clave Gemini se guarda en las preferencias privadas de esta aplicación. No la compartas ni las publiques en GitHub.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 Button(onClick = {
                     geminiKey = tempGemini.trim()
-                    azureKey = tempAzure.trim()
-                    azureRegion = tempRegion.trim().ifBlank { "eastus" }
-                    prefs.edit()
-                        .putString("gemini_api_key", geminiKey)
-                        .putString("azure_speech_key", azureKey)
-                        .putString("azure_region", azureRegion)
-                        .apply()
+                    prefs.edit().putString("gemini_api_key", geminiKey).remove("azure_speech_key").remove("azure_region").apply()
                     showApiDialog = false
                 }) { Text("Guardar conexiones") }
             },
