@@ -54,9 +54,10 @@ class ChatterboxModelRepository(context: Context) {
     fun assetDirectory(): File = assets
 
     suspend fun install(onProgress: (Int, Int, String, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+        val coroutineContext = currentCoroutineContext()
         var completed = 0
         for (artifact in artifacts) {
-            currentCoroutineContext().ensureActive()
+            coroutineContext.ensureActive()
             if (artifact.destination.exists() && artifact.destination.length() > 0L) {
                 completed++
                 onProgress(completed, artifacts.size, "Verificado localmente: ${artifact.name}", 1L, 1L)
@@ -75,7 +76,7 @@ class ChatterboxModelRepository(context: Context) {
                             var count: Int
                             var read = 0L
                             while (input.read(buffer).also { count = it } != -1) {
-                                currentCoroutineContext().ensureActive()
+                                coroutineContext.ensureActive()
                                 output.write(buffer, 0, count)
                                 read += count
                                 onProgress(completed, artifacts.size, "Descargando ${artifact.name}", read, expected)
