@@ -295,21 +295,44 @@ fun NeuralTtsScreen() {
                     color = if (statusText.startsWith("Error")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
 
-            generatedAudioFile?.takeIf { it.exists() && it.length() > 44 }?.let { audioFile ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            if (isPlaying) { mediaPlayer?.pause(); isPlaying = false }
-                            else playAudio(audioFile)
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(6.dp)); Text(if (isPlaying) "Pausar" else "Reproducir")
-                    }
-                    Button(onClick = { performDownload(audioFile, generatedAudioType) }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Download, contentDescription = null)
-                        Spacer(Modifier.width(6.dp)); Text("Guardar .${generatedAudioType.uppercase(Locale.ROOT)}")
+            val audioReady = generatedAudioFile?.let { it.exists() && it.length() > 44 } == true
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("RESULTADO DEL AUDIO", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (audioReady) "Audio generado y guardado temporalmente. Ya puedes escucharlo o descargarlo."
+                        else "Después de generar el audio, aquí aparecerán los controles para reproducirlo y descargarlo.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(
+                            enabled = audioReady,
+                            onClick = {
+                                val audioFile = generatedAudioFile ?: return@OutlinedButton
+                                if (isPlaying) { mediaPlayer?.pause(); isPlaying = false }
+                                else playAudio(audioFile)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp)); Text(if (isPlaying) "Pausar" else "Reproducir")
+                        }
+                        Button(
+                            enabled = audioReady,
+                            onClick = {
+                                generatedAudioFile?.let { performDownload(it, generatedAudioType) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null)
+                            Spacer(Modifier.width(6.dp)); Text("DESCARGAR WAV")
+                        }
                     }
                 }
             }
