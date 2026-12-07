@@ -28,9 +28,14 @@ object InstalledTtsBridge {
     suspend fun voices(context: Context, packageName: String): List<VoiceOption> = withContext(Dispatchers.Main) {
         val tts = awaitTts(context.applicationContext, packageName)
         try {
-            tts.voices.orEmpty().filter { it.locale.language.equals("es", true) }
-                .sortedWith(compareBy<Voice>({ it.locale.country }, { it.name }))
-                .map { VoiceOption(it.name, it.name, it.locale.toLanguageTag()) }
+            val available = tts.voices.orEmpty().toList()
+            // Some engines (including voice-pack based engines) expose their voices
+            // with a non-Spanish or generic locale. Prefer Spanish, but do not hide
+            // the engine's voices when its locale metadata is incomplete.
+            val spanish = available.filter { it.locale.language.equals("es", true) }
+            val visible = (spanish.ifEmpty { available })
+                .sortedWith(compareBy<Voice>({ if (it.locale.language.equals("es", true)) 0 else 1 }, { it.locale.country }, { it.name }))
+            visible.map { VoiceOption(it.name, it.name, it.locale.toLanguageTag()) }
         } finally { tts.shutdown() }
     }
 
@@ -53,9 +58,12 @@ object InstalledTtsBridge {
     private suspend fun synthesizeChunk(context: Context, packageName: String, voiceName: String?, text: String, target: File) = withContext(Dispatchers.Main) {
         val tts = awaitTts(context, packageName)
         try {
-            val spanish = tts.voices.orEmpty().firstOrNull { it.name == voiceName && it.locale.language == "es" }
-                ?: tts.voices.orEmpty().firstOrNull { it.locale.language == "es" }
-            if (spanish != null) tts.voice = spanish else {
+            val available = tts.voices.orEmpty()
+            // Honor the exact voice selected in the UI even if the engine reports
+            // a generic locale; only fall back to Spanish/default when it vanished.
+            val chosen = voiceName?.let { requested -> available.firstOrNull { it.name == requested } }
+                ?: available.firstOrNull { it.locale.language.equals("es", true) }
+            if (chosen != null) tts.voice = chosen else {
                 val result = tts.setLanguage(Locale("es", "ES"))
                 check(result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) { "El motor no tiene una voz española instalada." }
             }
