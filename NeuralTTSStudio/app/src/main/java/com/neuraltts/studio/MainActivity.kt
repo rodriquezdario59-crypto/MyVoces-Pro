@@ -51,13 +51,41 @@ fun NeuralTtsScreen() {
     var selectedExternalVoice by remember { mutableStateOf<String?>(null) }
     var installedEngineError by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        try { installedEngines = InstalledTtsBridge.discover(context) }
-        catch (e: Exception) { installedEngineError = e.message ?: "No se pudieron consultar los motores Android." }
+        try {
+            installedEngines = InstalledTtsBridge.discover(context)
+            val priority = listOf(TtsProvider.VOX_SHERPA, TtsProvider.NEKOSPEAK, TtsProvider.POCKET_TTS, TtsProvider.ZUEIRA)
+            val firstAvailable = priority.firstOrNull { provider ->
+                val aliases = when (provider) {
+                    TtsProvider.VOX_SHERPA -> listOf("voxsherpa", "sherpa")
+                    TtsProvider.NEKOSPEAK -> listOf("nekospeak", "neko")
+                    TtsProvider.POCKET_TTS -> listOf("pockettts", "pocket")
+                    TtsProvider.ZUEIRA -> listOf("zueira", "vozdezueira")
+                    TtsProvider.GEMINI -> emptyList()
+                }
+                installedEngines.any { engine ->
+                    val label = engine.label.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+                    val pkg = engine.packageName.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+                    aliases.any { label.contains(it) || pkg.contains(it) }
+                }
+            }
+            if (firstAvailable != null) selectedProvider = firstAvailable
+        } catch (e: Exception) { installedEngineError = e.message ?: "No se pudieron consultar los motores Android." }
         prefs.edit().remove("azure_speech_key").remove("azure_region").apply()
     }
     fun findInstalledEngine(provider: TtsProvider): InstalledTtsBridge.Engine? {
         val key = provider.installedEngineLabel?.lowercase(Locale.ROOT) ?: return null
-        return installedEngines.firstOrNull { it.label.lowercase(Locale.ROOT).contains(key) || it.packageName.lowercase(Locale.ROOT).contains(key.replace(" ", "")) }
+        val aliases = when (provider) {
+            TtsProvider.VOX_SHERPA -> listOf("voxsherpa", "sherpa")
+            TtsProvider.NEKOSPEAK -> listOf("nekospeak", "neko")
+            TtsProvider.POCKET_TTS -> listOf("pockettts", "pocket")
+            TtsProvider.ZUEIRA -> listOf("zueira", "vozdezueira")
+            TtsProvider.GEMINI -> emptyList()
+        }
+        return installedEngines.firstOrNull { engine ->
+            val label = engine.label.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+            val pkg = engine.packageName.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+            aliases.any { label.contains(it) || pkg.contains(it) }
+        }
     }
 
     var text by remember { mutableStateOf(prefs.getString("draft_text", "") ?: "") }
