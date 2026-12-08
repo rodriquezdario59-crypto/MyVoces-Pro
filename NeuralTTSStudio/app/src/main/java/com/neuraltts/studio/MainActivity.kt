@@ -98,7 +98,7 @@ fun NeuralTtsScreen() {
     var providerMenuExpanded by remember { mutableStateOf(false) }
     var selectedVoice by remember { mutableStateOf(TtsCatalog.voices.first()) }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
-    var selectedStyle by remember { mutableStateOf(TtsCatalog.styles.first()) }
+    var selectedExpression by remember { mutableStateOf(TtsCatalog.expressions.first()) }
 
     var isGenerating by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("") }
@@ -317,13 +317,33 @@ fun NeuralTtsScreen() {
                     if (engine != null) try { externalVoices = InstalledTtsBridge.voices(context, engine.packageName) } catch (_: Exception) { externalVoices = emptyList() }
                 }
             }
-            if (selectedProvider == TtsProvider.GEMINI) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(TtsCatalog.styles) { style ->
-                        FilterChip(selected = selectedStyle == style, onClick = { selectedStyle = style }, label = { Text(style.label) })
+            Text("Expresión de voz", style = MaterialTheme.typography.titleSmall)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 4.dp)
+            ) {
+                items(TtsCatalog.expressions) { expression ->
+                    if (selectedExpression == expression) {
+                        Button(
+                            onClick = { selectedExpression = expression },
+                            modifier = Modifier.height(48.dp)
+                        ) { Text(expression.label, fontWeight = FontWeight.Bold) }
+                    } else {
+                        OutlinedButton(
+                            onClick = { selectedExpression = expression },
+                            modifier = Modifier.height(48.dp)
+                        ) { Text(expression.label) }
                     }
                 }
             }
+            Text(
+                if (selectedProvider == TtsProvider.GEMINI)
+                    "La expresión se aplica mediante instrucciones de voz Gemini."
+                else
+                    "En motores instalados se ajustan tono y velocidad; el efecto depende de cada motor.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary
+            )
 
             Button(
                 onClick = {
@@ -358,7 +378,7 @@ fun NeuralTtsScreen() {
                         try {
                             val providerAtStart = selectedProvider
                             val voiceAtStart = if (providerAtStart == TtsProvider.GEMINI) selectedVoice.id else selectedExternalVoice ?: "default"
-                            val styleAtStart = selectedStyle.promptInstruction
+                            val expressionAtStart = selectedExpression
                             val textAtStart = text
                             val audio: ByteArray
                             when (providerAtStart) {
@@ -366,13 +386,19 @@ fun NeuralTtsScreen() {
                                     generatedAudioType = "wav"
                                     audio = GeminiTtsClient.synthesizeFullText(
                                         apiKey = geminiKey, text = textAtStart, voiceId = voiceAtStart,
-                                        styleInstruction = styleAtStart
+                                        styleInstruction = expressionAtStart.promptInstruction
                                     ) { current, total -> statusText = "Gemini: generando fragmento $current/$total..." }
                                 }
                                 else -> {
                                     generatedAudioType = "wav"
                                     val engine = findInstalledEngine(providerAtStart) ?: throw IllegalStateException(providerAtStart.title + " no está disponible.")
-                                    audio = InstalledTtsBridge.synthesize(context, engine.packageName, if (voiceAtStart == "default") null else voiceAtStart, textAtStart, File(context.cacheDir, "tts_output.wav")) { current, total ->
+                                    audio = InstalledTtsBridge.synthesize(
+                                        context, engine.packageName,
+                                        if (voiceAtStart == "default") null else voiceAtStart,
+                                        textAtStart, File(context.cacheDir, "tts_output.wav"),
+                                        pitch = expressionAtStart.pitch,
+                                        speechRate = expressionAtStart.speechRate
+                                    ) { current, total ->
                                         statusText = providerAtStart.title + ": generando fragmento " + current + "/" + total + "..."
                                     }
                                 }
