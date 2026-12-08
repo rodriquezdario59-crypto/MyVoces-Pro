@@ -14,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildTypes {
@@ -34,6 +35,12 @@ android {
     buildFeatures {
         compose = true
     }
+
+    androidResources { noCompress += listOf("bin", "pte", "json") }
+
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
 }
 
 dependencies {
@@ -45,4 +52,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.code.gson:gson:2.10.1")
+    // ExecuTorch Android runtime used by the Chatterbox .pte inference pipeline.
+    implementation("org.pytorch:executorch-android:0.6.0")
+
 }
