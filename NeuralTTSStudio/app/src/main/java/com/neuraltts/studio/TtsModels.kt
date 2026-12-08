@@ -62,4 +62,23 @@ object TtsCatalog {
             promptInstruction = "Speak in an intense, dramatic, theatrical, and deeply emotional tone."
         )
     )
+
+    // Expresiones originales de MyVoces Pro. Gemini recibe instrucciones de estilo;
+    // los motores Android reciben ajustes estándar de tono y velocidad.
+    val expressions = listOf(
+        ExpressionStyle("Locutor", "Speak like a professional radio announcer: confident, projected, crisp articulation, and steady pacing.", 0.96f, 0.96f),
+        ExpressionStyle("Narrador", "Use a clear, natural narrator voice with measured pacing and articulate delivery.", 1.00f, 0.94f),
+        ExpressionStyle("Triste", "Speak with a subdued, sorrowful, gentle emotional tone and slower pacing.", 0.88f, 0.88f),
+        ExpressionStyle("Entusiasta", "Speak with joyful energy, enthusiasm, warmth, and lively emphasis.", 1.10f, 1.08f),
+        ExpressionStyle("Enfadado", "Use a forceful, intense, angry-sounding delivery with firm emphasis; do not shout.", 1.08f, 1.02f),
+        ExpressionStyle("Narrador de cuentos", "Tell a story warmly and expressively, with dramatic cadence and natural pauses.", 0.98f, 0.90f),
+        ExpressionStyle("Susurro", "Speak in a very soft, intimate whisper-like voice with gentle breathiness.", 0.92f, 0.92f)
+    )
 }
+
+data class ExpressionStyle(
+    val label: String,
+    val promptInstruction: String,
+    val pitch: Float,
+    val speechRate: Float
+)
