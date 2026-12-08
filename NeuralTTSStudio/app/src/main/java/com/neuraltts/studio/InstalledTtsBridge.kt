@@ -39,7 +39,7 @@ object InstalledTtsBridge {
         } finally { tts.shutdown() }
     }
 
-    suspend fun synthesize(context: Context, packageName: String, voiceName: String?, text: String, outputFile: File, onProgress: (Int, Int) -> Unit = { _, _ -> }): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun synthesize(context: Context, packageName: String, voiceName: String?, text: String, outputFile: File, pitch: Float = 1.0f, speechRate: Float = 1.0f, onProgress: (Int, Int) -> Unit = { _, _ -> }): ByteArray = withContext(Dispatchers.IO) {
         val chunks = split(text, 2800)
         require(chunks.isNotEmpty()) { "El texto está vacío." }
         val parts = mutableListOf<ByteArray>()
@@ -47,7 +47,7 @@ object InstalledTtsBridge {
             onProgress(index + 1, chunks.size)
             val temp = File(outputFile.parentFile, "tts_" + UUID.randomUUID() + ".wav")
             try {
-                synthesizeChunk(context.applicationContext, packageName, voiceName, chunk, temp)
+                synthesizeChunk(context.applicationContext, packageName, voiceName, chunk, temp, pitch, speechRate)
                 require(temp.exists() && temp.length() > 44) { "El motor " + packageName + " no generó un WAV válido." }
                 parts += temp.readBytes()
             } finally { temp.delete() }
@@ -55,7 +55,7 @@ object InstalledTtsBridge {
         if (parts.size == 1) parts.first() else WavUtils.mergeChunksToWav(parts)
     }
 
-    private suspend fun synthesizeChunk(context: Context, packageName: String, voiceName: String?, text: String, target: File) = withContext(Dispatchers.Main) {
+    private suspend fun synthesizeChunk(context: Context, packageName: String, voiceName: String?, text: String, target: File, pitch: Float, speechRate: Float) = withContext(Dispatchers.Main) {
         val tts = awaitTts(context, packageName)
         try {
             val available = tts.voices.orEmpty()
@@ -67,6 +67,9 @@ object InstalledTtsBridge {
                 val result = tts.setLanguage(Locale("es", "ES"))
                 check(result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) { "El motor no tiene una voz española instalada." }
             }
+            // Ajustes TTS estándar de Android: cada motor puede interpretarlos de forma distinta.
+            tts.setPitch(pitch.coerceIn(0.5f, 2.0f))
+            tts.setSpeechRate(speechRate.coerceIn(0.5f, 2.0f))
             suspendCancellableCoroutine<Unit> { continuation ->
                 val utteranceId = UUID.randomUUID().toString()
                 tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
