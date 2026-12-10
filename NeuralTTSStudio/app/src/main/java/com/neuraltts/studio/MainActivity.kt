@@ -1,15 +1,12 @@
 package com.neuraltts.studio
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.media.MediaPlayer
-import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -20,12 +17,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -36,9 +31,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    NeuralTtsScreen()
-                }
+                Surface(modifier = Modifier.fillMaxSize()) { NeuralTtsScreen() }
             }
         }
     }
@@ -51,323 +44,383 @@ fun NeuralTtsScreen() {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("neural_tts_prefs", Context.MODE_PRIVATE) }
 
-    var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
-    var showApiDialog by remember { mutableStateOf(apiKey.isBlank()) }
+    var geminiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var azureKey by remember { mutableStateOf(prefs.getString("azure_speech_key", "") ?: "") }
+    var azureRegion by remember { mutableStateOf(prefs.getString("azure_region", "eastus") ?: "eastus") }
+    var showApiDialog by remember { mutableStateOf(geminiKey.isBlank() && azureKey.isBlank()) }
 
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(prefs.getString("draft_text", "") ?: "") }
     val maxChars = 8000
-
+    var selectedProvider by remember { mutableStateOf(TtsProvider.GEMINI) }
+    var providerMenuExpanded by remember { mutableStateOf(false) }
     var selectedVoice by remember { mutableStateOf(TtsCatalog.voices.first()) }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
-
     var selectedStyle by remember { mutableStateOf(TtsCatalog.styles.first()) }
 
     var isGenerating by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("") }
-    var generatedWavBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
+    var generatedAudioType by remember { mutableStateOf(prefs.getString("generated_audio_type", "wav") ?: "wav") }
+    var generatedAudioFile by remember {
+        mutableStateOf(
+            File(context.filesDir, "last_generated_audio.$generatedAudioType")
+                .takeIf { it.exists() && it.length() > 44 }
+                ?: File(context.filesDir, "last_generated_audio.wav")
+                    .takeIf { it.exists() && it.length() > 44 }
+        )
+    }
 
+    val saveAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/wav")
+    ) { destinationUri ->
+        if (destinationUri != null) {
+            try {
+                val source = generatedAudioFile ?: throw IllegalStateException("No hay audio generado.")
+                require(source.exists() && source.length() > 44) { "El audio no es válido." }
+                context.contentResolver.openOutputStream(destinationUri)?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IllegalStateException("No se pudo guardar en la ubicación elegida.")
+                Toast.makeText(context, "Audio guardado en la ubicación elegida.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Error al guardar: " + e.message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    var lastProviderName by remember { mutableStateOf(prefs.getString("last_audio_provider", "GEMINI") ?: "GEMINI") }
+    var lastVoiceName by remember { mutableStateOf(prefs.getString("last_audio_voice", "Voice") ?: "Voice") }
+    var isPlaying by remember { mutableStateOf(false) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
     DisposableEffect(Unit) {
-        onDispose {
-            mediaPlayer?.release()
-        }
+        onDispose { mediaPlayer?.release() }
     }
 
-    fun playWav(bytes: ByteArray) {
+    fun playAudio(audioFile: File) {
         try {
             mediaPlayer?.release()
-            val cacheFile = File(context.cacheDir, "preview_tts.wav").apply {
-                writeBytes(bytes)
-            }
+            isPlaying = false
             mediaPlayer = MediaPlayer().apply {
-                setDataSource(cacheFile.absolutePath)
-                prepare()
+                setDataSource(audioFile.absolutePath)
+                setOnPreparedListener { player ->
+                    player.start()
+                    isPlaying = true
+                }
                 setOnCompletionListener { isPlaying = false }
-                start()
+                setOnErrorListener { _, what, extra ->
+                    isPlaying = false
+                    statusText = "Error de reproducción ($what/$extra)"
+                    true
+                }
+                prepareAsync()
             }
-            isPlaying = true
         } catch (e: Exception) {
-            Toast.makeText(context, "Playback error: ${e.message}", Toast.LENGTH_LONG).show()
+            isPlaying = false
+            Toast.makeText(context, "Error de reproducción: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
-    fun performDownload(bytes: ByteArray) {
+    fun performDownload(audioFile: File, format: String) {
         try {
+            require(audioFile.exists() && audioFile.length() > 44) { "No hay un audio válido para descargar." }
+            val bytes = audioFile.readBytes()
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val fileName = "NeuralTTS_${selectedVoice.id}_${selectedStyle.label.replace(" ", "_")}_$timestamp.wav"
-            val savedPath = WavUtils.saveWavToDownloads(context, bytes, fileName)
-            Toast.makeText(context, "Saved WAV: $savedPath", Toast.LENGTH_LONG).show()
+            val fileName = "MyVoces_${lastProviderName}_${lastVoiceName}_$timestamp.$format"
+            val mime = if (format == "mp3") "audio/mpeg" else "audio/wav"
+            val savedPath = AudioFileUtils.saveToDownloads(context, bytes, fileName, mime)
+            Toast.makeText(context, "Audio descargado en $savedPath", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    val legacyPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            generatedWavBytes?.let { performDownload(it) }
-        } else {
-            Toast.makeText(context, "Storage permission required to save WAV", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Error al descargar: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Neural TTS Studio", fontWeight = FontWeight.Bold) },
+                title = { Text("MyVoces Pro · Neural Reader", fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = { showApiDialog = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "API Key Settings")
+                        Icon(Icons.Default.Settings, contentDescription = "API settings")
                     }
                 }
             )
         }
     ) { padding ->
         Column(
-            modifier = Modifier
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier.padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // 8,000-character Text Box
+            Spacer(Modifier.height(4.dp))
             OutlinedTextField(
                 value = text,
-                onValueChange = { incoming ->
-                    text = if (incoming.length <= maxChars) incoming else incoming.take(maxChars)
+                onValueChange = {
+                    text = if (it.length <= maxChars) it else it.take(maxChars)
+                    prefs.edit().putString("draft_text", text).apply()
                 },
-                label = { Text("Script to narrate (max 8,000 chars)") },
-                placeholder = { Text("Paste or write your text here...") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp),
+                label = { Text("Texto para narrar (máximo 8.000 caracteres)") },
+                placeholder = { Text("Pega o escribe aquí tu texto...") },
+                modifier = Modifier.fillMaxWidth().height(220.dp),
                 supportingText = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("${text.length} / $maxChars characters")
-                        if (text.isNotEmpty()) {
-                            TextButton(
-                                onClick = { text = "" },
-                                contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.height(20.dp)
-                            ) {
-                                Text("Clear")
-                            }
-                        }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${text.length} / $maxChars caracteres")
+                        if (text.isNotEmpty()) TextButton(onClick = { text = "" }) { Text("Borrar") }
                     }
                 }
             )
 
-            // 20 Neural Voices Dropdown
-            Text("Voice (20 Neural Voices)", style = MaterialTheme.typography.titleSmall)
+            Text("Motor de voz", style = MaterialTheme.typography.titleSmall)
             ExposedDropdownMenuBox(
-                expanded = voiceMenuExpanded,
-                onExpandedChange = { voiceMenuExpanded = !voiceMenuExpanded }
+                expanded = providerMenuExpanded,
+                onExpandedChange = { providerMenuExpanded = !providerMenuExpanded }
             ) {
                 OutlinedTextField(
-                    value = "${selectedVoice.displayName} (${selectedVoice.gender}) — ${selectedVoice.description}",
+                    value = selectedProvider.title,
                     onValueChange = {},
                     readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded) },
-                    modifier = Modifier
-                        .menuAnchor()
-                        .fillMaxWidth()
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = providerMenuExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
                 )
-                ExposedDropdownMenu(
-                    expanded = voiceMenuExpanded,
-                    onDismissRequest = { voiceMenuExpanded = false }
-                ) {
-                    TtsCatalog.voices.forEach { voice ->
+                ExposedDropdownMenu(expanded = providerMenuExpanded, onDismissRequest = { providerMenuExpanded = false }) {
+                    TtsProvider.values().forEach { provider ->
                         DropdownMenuItem(
-                            text = {
-                                Text("${voice.displayName} (${voice.gender}) — ${voice.description}")
-                            },
-                            onClick = {
-                                selectedVoice = voice
-                                voiceMenuExpanded = false
-                            }
+                            text = { Column { Text(provider.title); Text(provider.description, style = MaterialTheme.typography.bodySmall) } },
+                            onClick = { selectedProvider = provider; providerMenuExpanded = false }
                         )
                     }
                 }
             }
 
-            // 5 Narrator Styles
-            Text("Narrator Style", style = MaterialTheme.typography.titleSmall)
+            Text(
+                when (selectedProvider) {
+                    TtsProvider.GEMINI -> "20 voces Gemini disponibles · estilos expresivos"
+                    TtsProvider.AZURE -> "Voces neuronales españolas de Microsoft · F0 gratuito sujeto a cuota"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary
+            )
+
+                Text("Voz", style = MaterialTheme.typography.titleSmall)
+                ExposedDropdownMenuBox(
+                    expanded = voiceMenuExpanded,
+                    onExpandedChange = { voiceMenuExpanded = !voiceMenuExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = if (selectedProvider == TtsProvider.GEMINI)
+                            "${selectedVoice.displayName} (${selectedVoice.gender}) — ${selectedVoice.description}"
+                        else "${AzureSpeechClient.spanishVoice(selectedVoice.gender)} · español de España",
+                        onValueChange = {},
+                        readOnly = true,
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceMenuExpanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = voiceMenuExpanded, onDismissRequest = { voiceMenuExpanded = false }) {
+                        TtsCatalog.voices.forEach { voice ->
+                            DropdownMenuItem(
+                                text = { Text("${voice.displayName} (${voice.gender}) — ${voice.description}") },
+                                onClick = { selectedVoice = voice; voiceMenuExpanded = false }
+                            )
+                        }
+                    }
+                }
+
+            Text("Estilo de narración", style = MaterialTheme.typography.titleSmall)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(TtsCatalog.styles) { style ->
-                    FilterChip(
-                        selected = selectedStyle == style,
-                        onClick = { selectedStyle = style },
-                        label = { Text(style.label) }
-                    )
+                    FilterChip(selected = selectedStyle == style, onClick = { selectedStyle = style }, label = { Text(style.label) })
                 }
             }
 
-            // Generate Button
             Button(
                 onClick = {
-                    if (apiKey.isBlank()) {
-                        showApiDialog = true
-                        return@Button
+                    val hasKey = when (selectedProvider) {
+                        TtsProvider.GEMINI -> geminiKey.isNotBlank()
+                        TtsProvider.AZURE -> azureKey.isNotBlank()
                     }
+                    if (!hasKey) { showApiDialog = true; return@Button }
                     if (text.isBlank()) {
-                        Toast.makeText(context, "Please enter text first.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Escribe o pega un texto primero.", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
                     scope.launch {
                         isGenerating = true
-                        generatedWavBytes = null
-                        mediaPlayer?.stop()
+                        mediaPlayer?.release()
+                        mediaPlayer = null
                         isPlaying = false
                         try {
-                            val wav = GeminiTtsClient.synthesizeFullText(
-                                apiKey = apiKey,
-                                text = text,
-                                voiceId = selectedVoice.id,
-                                styleInstruction = selectedStyle.promptInstruction
-                            ) { current, total ->
-                                statusText = "Generating audio ($current/$total)..."
+                            val providerAtStart = selectedProvider
+                            val voiceAtStart = if (providerAtStart == TtsProvider.GEMINI)
+                                selectedVoice.id else AzureSpeechClient.spanishVoice(selectedVoice.gender)
+                            val styleAtStart = selectedStyle.promptInstruction
+                            val textAtStart = text
+                            val audio: ByteArray
+                            when (providerAtStart) {
+                                TtsProvider.GEMINI -> {
+                                    generatedAudioType = "wav"
+                                    audio = GeminiTtsClient.synthesizeFullText(
+                                        apiKey = geminiKey, text = textAtStart, voiceId = voiceAtStart,
+                                        styleInstruction = styleAtStart
+                                    ) { current, total -> statusText = "Gemini: generando fragmento $current/$total..." }
+                                }
+                                TtsProvider.AZURE -> {
+                                    generatedAudioType = "wav"
+                                    audio = AzureSpeechClient.synthesize(
+                                        subscriptionKey = azureKey, region = azureRegion, text = textAtStart,
+                                        voiceName = voiceAtStart
+                                    ) { current, total -> statusText = "Azure: generando fragmento $current/$total..." }
+                                }
                             }
-                            generatedWavBytes = wav
-                            statusText = "Ready (${wav.size / 1024} KB WAV)"
-                            playWav(wav)
+                            val outputFile = File(context.filesDir, "last_generated_audio.wav")
+                            val tempFile = File(context.filesDir, "last_generated_audio.tmp")
+                            tempFile.writeBytes(audio)
+                            if (outputFile.exists()) outputFile.delete()
+                            if (!tempFile.renameTo(outputFile)) {
+                                tempFile.copyTo(outputFile, overwrite = true)
+                                tempFile.delete()
+                            }
+                            require(outputFile.exists() && outputFile.length() > 44) { "No se pudo guardar el audio generado." }
+                            generatedAudioType = "wav"
+                            lastProviderName = providerAtStart.name
+                            lastVoiceName = voiceAtStart
+                            prefs.edit()
+                                .putString("generated_audio_type", "wav")
+                                .putString("last_audio_provider", lastProviderName)
+                                .putString("last_audio_voice", lastVoiceName)
+                                .apply()
+                            generatedAudioFile = outputFile
+                            statusText = "Audio listo y guardado · ${outputFile.length() / 1024} KB. Pulsa Reproducir o Descargar cuando quieras."
+                            // No iniciar la reproducción automáticamente: mantener la pantalla estable
+                            // para que el usuario pueda revisar y descargar el audio.
                         } catch (e: Exception) {
-                            statusText = "Error: ${e.message}"
+                            statusText = "Error: ${e.message ?: e.javaClass.simpleName}"
                         } finally {
                             isGenerating = false
                         }
                     }
                 },
                 enabled = !isGenerating,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
+                modifier = Modifier.fillMaxWidth().height(52.dp)
             ) {
                 if (isGenerating) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(Modifier.width(10.dp))
-                    Text(statusText.ifBlank { "Generating..." })
+                    Text(statusText.ifBlank { "Generando..." })
                 } else {
                     Icon(Icons.Default.GraphicEq, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Generate & Read Aloud")
+                    Text("Generar y escuchar")
                 }
             }
 
             if (statusText.isNotBlank() && !isGenerating) {
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (statusText.startsWith("Error"))
-                        MaterialTheme.colorScheme.error
-                    else
-                        MaterialTheme.colorScheme.primary
-                )
+                Text(statusText, style = MaterialTheme.typography.bodySmall,
+                    color = if (statusText.startsWith("Error")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
 
-            // Playback & WAV Download Controls
-            generatedWavBytes?.let { wavBytes ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            val audioReady = generatedAudioFile?.let { it.exists() && it.length() > 44 } == true
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            if (isPlaying) {
-                                mediaPlayer?.pause()
-                                isPlaying = false
-                            } else {
-                                if (mediaPlayer != null) {
-                                    mediaPlayer?.start()
-                                    isPlaying = true
-                                } else {
-                                    playWav(wavBytes)
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = null
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isPlaying) "Pause" else "Play")
+                    Text("RESULTADO DEL AUDIO", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (audioReady) "Audio generado y guardado temporalmente. Ya puedes escucharlo o descargarlo."
+                        else "Después de generar el audio, aquí aparecerán los controles para reproducirlo y descargarlo.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            enabled = audioReady,
+                            onClick = {
+                                val audioFile = generatedAudioFile ?: return@OutlinedButton
+                                if (isPlaying) { mediaPlayer?.pause(); isPlaying = false }
+                                else playAudio(audioFile)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp)); Text(if (isPlaying) "Pausar" else "Reproducir")
+                        }
+                        Button(
+                            enabled = audioReady,
+                            onClick = { generatedAudioFile?.let { performDownload(it, generatedAudioType) } },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null)
+                            Spacer(Modifier.width(6.dp)); Text("Descargas")
+                        }
                     }
-
-                    Button(
-                        onClick = {
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                legacyPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                            } else {
-                                performDownload(wavBytes)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Download .WAV")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            enabled = audioReady,
+                            onClick = {
+                                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                saveAsLauncher.launch("MyVoces_" + lastProviderName + "_" + stamp + ".wav")
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.width(6.dp)); Text("Elegir ubicación")
+                        }
+                        OutlinedButton(
+                            enabled = audioReady,
+                            onClick = {
+                                generatedAudioFile?.let { source ->
+                                    try {
+                                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                        val name = "MyVoces_" + lastProviderName + "_" + stamp + ".wav"
+                                        val path = AudioFileUtils.saveToMusic(context, source.readBytes(), name, "audio/wav")
+                                        Toast.makeText(context, "Audio guardado en " + path, Toast.LENGTH_LONG).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Error al guardar en Música: " + e.message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.MusicNote, contentDescription = null)
+                            Spacer(Modifier.width(6.dp)); Text("Música")
+                        }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(Modifier.height(24.dp))
         }
     }
 
     if (showApiDialog) {
-        var tempKey by remember { mutableStateOf(apiKey) }
+        var tempGemini by remember { mutableStateOf(geminiKey) }
+        var tempAzure by remember { mutableStateOf(azureKey) }
+        var tempRegion by remember { mutableStateOf(azureRegion) }
         AlertDialog(
-            onDismissRequest = { if (apiKey.isNotBlank()) showApiDialog = false },
-            title = { Text("Gemini API Key") },
+            onDismissRequest = { showApiDialog = false },
+            title = { Text("Conexiones de motores") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Enter your Google AI Studio API key to power the 20 neural voices.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = tempKey,
-                        onValueChange = { tempKey = it },
-                        label = { Text("API Key") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Gemini TTS · Google AI Studio", fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(tempGemini, { tempGemini = it }, label = { Text("Gemini API key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Divider()
+                    Text("Azure Speech F0 · Microsoft", fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(tempAzure, { tempAzure = it }, label = { Text("Azure Speech key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(tempRegion, { tempRegion = it.trim() }, label = { Text("Azure region (ej. eastus)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Las claves se guardan en las preferencias privadas de esta aplicación. No las compartas ni las publiques en GitHub.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    apiKey = tempKey.trim()
-                    prefs.edit().putString("gemini_api_key", apiKey).apply()
+                    geminiKey = tempGemini.trim()
+                    azureKey = tempAzure.trim()
+                    azureRegion = tempRegion.trim().ifBlank { "eastus" }
+                    prefs.edit()
+                        .putString("gemini_api_key", geminiKey)
+                        .putString("azure_speech_key", azureKey)
+                        .putString("azure_region", azureRegion)
+                        .apply()
                     showApiDialog = false
-                }) {
-                    Text("Save")
-                }
+                }) { Text("Guardar conexiones") }
             },
-            dismissButton = {
-                if (apiKey.isNotBlank()) {
-                    TextButton(onClick = { showApiDialog = false }) {
-                        Text("Cancel")
-                    }
-                }
-            }
+            dismissButton = { TextButton(onClick = { showApiDialog = false }) { Text("Cerrar") } }
         )
     }
 }
